@@ -1,0 +1,131 @@
+
+# ==========================================
+# MALTRACE - Root Git Ignore
+# ==========================================
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python package/build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Python testing and coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+
+# ---------- Environment & Secrets ----------
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+secrets/
+credentials/
+
+# ---------- Rust ----------
+**/target/
+**/*.rs.bk
+
+# Keep Cargo.lock committed for reproducible builds.
+# Do NOT ignore Cargo.lock.
+
+# ---------- Node.js / React ----------
+node_modules/
+dist/
+build/
+.next/
+.nuxt/
+.output/
+.vite/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# ---------- MALTRACE Analysis Data ----------
+# Never commit actual malware samples or uploaded executables.
+malware_samples/
+samples/
+uploads/
+quarantine/
+
+# Generated analysis results
+analysis_output/
+analysis_results/
+reports/generated/
+*.analysis.json
+*.analysis.log
+
+# ---------- ML Artifacts ----------
+# Generated models and large datasets
+ml/datasets/
+ml/models/*.pkl
+ml/models/*.joblib
+ml/models/*.model
+ml/checkpoints/
+ml/outputs/
+
+# ---------- Ghidra ----------
+*.gpr
+*.rep/
+*.lock
+ghidra-projects/
+ghidra_tmp/
+
+# ---------- Databases ----------
+*.db
+*.sqlite
+*.sqlite3
+
+# ---------- Logs & Temporary Files ----------
+*.log
+logs/
+tmp/
+temp/
+.cache/
+
+# ---------- IDEs ----------
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ---------- Operating Systems ----------
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ---------- Docker ----------
+# Keep Dockerfile and docker-compose.yml tracked.
+# Ignore local overrides and generated volumes.
+docker-compose.override.yml
+volumes/
+
+# Rust
+**/target/
+**/*.rs.bk
+
+# Executable binaries and malware samples
+*.exe
+*.dll
+*.sys
+*.bin
