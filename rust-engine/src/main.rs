@@ -1,5 +1,5 @@
 mod hashing;
-
+mod entropy;
 use std::path::Path;
 
 fn main() {
@@ -13,4 +13,6 @@ fn main() {
             eprintln!("Error calculating hash: {}", error);
         }
     }
+    let data = "ABCDABCD".as_bytes();
+    println!("The entropy is {:?}",Some(entropy::calculate_entropy(data)));
 }
