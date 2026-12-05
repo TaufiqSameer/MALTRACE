@@ -1,18 +1,44 @@
+use md5::Md5;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::{
-    fs::File,io::{self, Read},path::Path,
+    fs::File,
+    io::{self, Read},
+    path::Path,
 };
 
-pub fn calculate_sha256(file_path: &Path) -> io::Result<String> {
+pub struct FileHashes {
+    pub md5: String,
+    pub sha1: String,
+    pub sha256: String,
+}
+
+pub fn calculate_hashes(file_path: &Path) -> io::Result<FileHashes> {
     let mut file = File::open(file_path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
+
+    let mut md5_hasher = Md5::new();
+    let mut sha1_hasher = Sha1::new();
+    let mut sha256_hasher = Sha256::new();
+
+    let mut buffer = [0u8; 64 * 1024];
+
     loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
+        let bytes_read = file.read(&mut buffer)?;
+
+        if bytes_read == 0 {
             break;
         }
-        hasher.update(&buf[..n]);
+
+        let data = &buffer[..bytes_read];
+
+        md5_hasher.update(data);
+        sha1_hasher.update(data);
+        sha256_hasher.update(data);
     }
-    Ok(hex::encode(hasher.finalize()))
+
+    Ok(FileHashes {
+        md5: hex::encode(md5_hasher.finalize()),
+        sha1: hex::encode(sha1_hasher.finalize()),
+        sha256: hex::encode(sha256_hasher.finalize()),
+    })
 }

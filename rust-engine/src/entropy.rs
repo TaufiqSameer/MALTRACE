@@ -19,6 +19,45 @@ pub fn calculate_entropy(data: &[u8]) -> Option<f64> {
     Some(entropy)
 }
 
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
+};
+
+pub fn calculate_entropy_file(file_path: &Path) -> io::Result<Option<f64>> {
+    let mut file = File::open(file_path)?;
+    let mut counts = [0u64; 256];
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total_bytes = 0u64;
+    loop {
+        let bytes_read = file.read(&mut buffer)?;
+
+        if bytes_read == 0 {
+            break;
+        }
+        for &byte in &buffer[..bytes_read] {
+            counts[byte as usize] += 1;
+        }
+
+        total_bytes += bytes_read as u64;
+    }
+    if total_bytes == 0 {
+        return Ok(None);
+    }
+    let total = total_bytes as f64;
+    let entropy = counts
+        .iter()
+        .filter(|&&count| count > 0)
+        .map(|&count| {
+            let probability = count as f64 / total;
+            -probability * probability.log2()
+        })
+        .sum();
+
+    Ok(Some(entropy))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
