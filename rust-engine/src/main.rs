@@ -2,10 +2,10 @@ mod apk;
 mod entropy;
 mod hashing;
 mod magic;
-
+use crate::apk::scan_apk;
 use std::{env, path::Path, process};
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
 
     if args.len() != 2 {
@@ -38,23 +38,16 @@ fn main() {
         }
     };
 
-    let entries = match apk::list_entries(file_path) {
-        Ok(entries) => entries,
-        Err(error) => {
-            eprintln!("APK inspection failed: {}", error);
-            process::exit(1);
-        }
-    };
-    let result = serde_json::json!({
-        "file_name": file_name,
-        "hashes": {
-            "md5": hashes.md5,
-            "sha1": hashes.sha1,
-            "sha256": hashes.sha256
-        },
-        "entropy": entropy,
-        "entries": entries
-    });
+    let result = scan_apk(file_path)?;
 
-    println!("{}", result);
+    let output = serde_json::json!({
+        "file_name": file_name,
+        "hashes": hashes,
+        "overall_entropy": entropy,
+        "apk_analysis": result
+    });
+    
+    println!("{}", serde_json::to_string_pretty(&output)?);
+    
+    Ok(())
 }

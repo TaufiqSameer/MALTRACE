@@ -6,12 +6,15 @@ use std::{
     io::{self, Read},
     path::Path,
 };
+use serde::Serialize;
 
+#[derive(Debug, Serialize)]
 pub struct FileHashes {
     pub md5: String,
     pub sha1: String,
     pub sha256: String,
 }
+
 
 pub fn calculate_hashes(file_path: &Path) -> io::Result<FileHashes> {
     let mut file = File::open(file_path)?;
