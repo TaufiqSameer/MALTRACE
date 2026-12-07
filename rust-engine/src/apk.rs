@@ -159,24 +159,101 @@ fn analyze_entry<R: Read>(reader: &mut R, max_allowed: u64) -> Result<Analysis, 
 #[derive(Debug, PartialEq, Eq)]
 enum ZipMetadata {
     Standard(usize),
-    Zip64,
+    Zip64(usize),
 }
 
-fn has_valid_zip64_locator(tail: &[u8], eocd_index: usize) -> bool {
-    if eocd_index < 20 {
-        return false;
+fn read_zip64_entry_count<R: Read + Seek>(
+    reader: &mut R,
+    tail: &[u8],
+    eocd_index: usize,
+    eocd_position: u64,
+) -> io::Result<Option<usize>> {
+    if eocd_index < 20 || eocd_position < 20 {
+        return Ok(None);
     }
 
     let i = eocd_index - 20;
+
     if tail[i..i + 4] != [0x50, 0x4b, 0x06, 0x07] {
-        return false;
+        return Ok(None);
     }
 
-    let disk_number = u32::from_le_bytes([tail[i + 4], tail[i + 5], tail[i + 6], tail[i + 7]]);
+    let disk_number = u32::from_le_bytes(tail[i + 4..i + 8].try_into().unwrap());
 
-    let total_disks = u32::from_le_bytes([tail[i + 16], tail[i + 17], tail[i + 18], tail[i + 19]]);
+    let zip64_offset = u64::from_le_bytes(tail[i + 8..i + 16].try_into().unwrap());
 
-    disk_number == 0 && total_disks == 1
+    let total_disks = u32::from_le_bytes(tail[i + 16..i + 20].try_into().unwrap());
+
+    if disk_number != 0 || total_disks != 1 {
+        return Ok(None);
+    }
+
+    let locator_position = eocd_position - 20;
+
+    let Some(min_record_end) = zip64_offset.checked_add(56) else {
+        return Ok(None);
+    };
+
+    if min_record_end > locator_position {
+        return Ok(None);
+    }
+
+    reader.seek(SeekFrom::Start(zip64_offset))?;
+
+    let mut record = [0u8; 56];
+    reader.read_exact(&mut record)?;
+
+    if record[0..4] != [0x50, 0x4b, 0x06, 0x06] {
+        return Ok(None);
+    }
+
+    let record_size = u64::from_le_bytes(record[4..12].try_into().unwrap());
+
+    if record_size < 44 {
+        return Ok(None);
+    }
+
+    let Some(record_length) = 12u64.checked_add(record_size) else {
+        return Ok(None);
+    };
+
+    let Some(record_end) = zip64_offset.checked_add(record_length) else {
+        return Ok(None);
+    };
+
+    if record_end != locator_position {
+        return Ok(None);
+    }
+
+    let disk_number = u32::from_le_bytes(record[16..20].try_into().unwrap());
+
+    let central_dir_disk = u32::from_le_bytes(record[20..24].try_into().unwrap());
+
+    let entries_on_disk = u64::from_le_bytes(record[24..32].try_into().unwrap());
+
+    let total_entries = u64::from_le_bytes(record[32..40].try_into().unwrap());
+
+    let central_dir_size = u64::from_le_bytes(record[40..48].try_into().unwrap());
+
+    let central_dir_offset = u64::from_le_bytes(record[48..56].try_into().unwrap());
+
+    if disk_number != 0 || central_dir_disk != 0 || entries_on_disk != total_entries {
+        return Ok(None);
+    }
+
+    let Some(directory_end) = central_dir_offset.checked_add(central_dir_size) else {
+        return Ok(None);
+    };
+
+    if directory_end != zip64_offset {
+        return Ok(None);
+    }
+
+    let Ok(count) = usize::try_from(total_entries) else {
+        return Ok(None);
+    };
+
+    Ok(Some(count))
 }
 
 fn declared_entry_count<R: Read + Seek>(reader: &mut R) -> io::Result<Option<ZipMetadata>> {
@@ -197,8 +274,14 @@ fn declared_entry_count<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Zip
         if i + 22 + comment_len != tail.len() {
             continue;
         }
-        if has_valid_zip64_locator(&tail, i) {
-            return Ok(Some(ZipMetadata::Zip64));
+        let eocd_position = len - tail_len + i as u64;
+
+        let zip64_count = read_zip64_entry_count(reader, &tail, i, eocd_position)?;
+
+        reader.seek(SeekFrom::Start(0))?;
+
+        if let Some(count) = zip64_count {
+            return Ok(Some(ZipMetadata::Zip64(count)));
         }
         let disk_number = u16::from_le_bytes([tail[i + 4], tail[i + 5]]);
         let central_dir_disk = u16::from_le_bytes([tail[i + 6], tail[i + 7]]);
@@ -212,8 +295,6 @@ fn declared_entry_count<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Zip
 
         let central_dir_offset =
             u32::from_le_bytes([tail[i + 16], tail[i + 17], tail[i + 18], tail[i + 19]]) as u64;
-
-        let eocd_position = len - tail_len + i as u64;
 
         if central_dir_size == 0xFFFF_FFFF || central_dir_offset == 0xFFFF_FFFF {
             return Ok(None);
@@ -231,6 +312,7 @@ fn declared_entry_count<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Zip
         }
         return Ok(Some(ZipMetadata::Standard(total_entries as usize)));
     }
+
     Ok(None)
 }
 
@@ -245,7 +327,9 @@ pub fn scan_reader<R: Read + Seek>(mut reader: R) -> Result<ApkScan, ApkError> {
 
     let (n_hidden_entries, is_zip64) = match metadata {
         Some(ZipMetadata::Standard(count)) => (count.saturating_sub(archive.len()), false),
-        Some(ZipMetadata::Zip64) => (0, true),
+
+        Some(ZipMetadata::Zip64(count)) => (count.saturating_sub(archive.len()), true),
+
         None => (0, false),
     };
 
@@ -572,9 +656,6 @@ mod tests {
 
         let declared = declared_entry_count(&mut cursor).unwrap();
 
-        assert_eq!(
-            declared,
-            Some(ZipMetadata::Standard(1))
-        );
+        assert_eq!(declared, Some(ZipMetadata::Standard(1)));
     }
 }
