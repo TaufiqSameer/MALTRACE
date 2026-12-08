@@ -8,11 +8,14 @@ pub enum FileType {
     Gif,
     Pdf,
     Xml,
+    AndroidXml,
     Unknown,
 }
 
 pub fn detect_magic(data: &[u8]) -> FileType {
-    if data.starts_with(b"dex\n") {
+    if data.len() >= 8 && data[0..2] == [0x03, 0x00] && data[2..4] == [0x08, 0x00] {
+        return FileType::AndroidXml;
+    } else if data.starts_with(b"dex\n") {
         FileType::Dex
     } else if data.starts_with(b"\x7FELF") {
         FileType::Elf
@@ -52,7 +55,9 @@ pub fn extension_mismatch(extension: &str, file_type: &FileType) -> Option<bool>
         "gif" => FileType::Gif,
         "pdf" => FileType::Pdf,
         "zip" | "apk" => FileType::Zip,
-        "xml" => FileType::Xml,
+        "xml" =>{
+            return Some(!matches!(file_type, FileType::Xml | FileType::AndroidXml))
+        },
         _ => return None,
     };
 
@@ -121,4 +126,32 @@ mod tests {
     fn unknown_extension_is_not_a_mismatch() {
         assert_eq!(extension_mismatch("dat", &FileType::Unknown), None);
     }
+    
+    #[test]
+    fn detects_android_binary_xml() {
+        let data = [
+            0x03, 0x00, 
+            0x08, 0x00,
+            0x20, 0x00, 0x00, 0x00,
+        ];
+    
+        assert_eq!(detect_magic(&data), FileType::AndroidXml);
+    }
+    
+    #[test]
+    fn android_binary_xml_matches_xml_extension() {
+        assert_eq!(
+            extension_mismatch("xml", &FileType::AndroidXml),
+            Some(false)
+        );
+    }
+    
+    #[test]
+    fn android_binary_xml_does_not_match_dex_extension() {
+        assert_eq!(
+            extension_mismatch("dex", &FileType::AndroidXml),
+            Some(true)
+        );
+    }
+    
 }

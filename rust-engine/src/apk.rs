@@ -103,7 +103,7 @@ struct Analysis {
     sha256: String,
     file_type: FileType,
 }
-
+#[derive(Debug)]
 enum AnalyzeError {
     TooLarge { consumed: u64 },
     Io { consumed: u64, source: io::Error },
@@ -320,7 +320,16 @@ pub fn scan_apk(path: &Path) -> Result<ApkScan, ApkError> {
     scan_reader(File::open(path)?)
 }
 
-pub fn scan_reader<R: Read + Seek>(mut reader: R) -> Result<ApkScan, ApkError> {
+pub fn scan_reader<R: Read + Seek>(reader: R) -> Result<ApkScan, ApkError> {
+    scan_reader_with_limits(reader, MAX_ENTRIES, MAX_ENTRY_SIZE, MAX_TOTAL_UNCOMPRESSED)
+}
+
+pub fn scan_reader_with_limits<R: Read + Seek>(
+    mut reader: R,
+    max_entries: usize,
+    max_entry_size: u64,
+    max_total_uncompressed: u64,
+) -> Result<ApkScan, ApkError> {
     let metadata = declared_entry_count(&mut reader)?;
 
     let mut archive = ZipArchive::new(reader)?;
@@ -340,8 +349,8 @@ pub fn scan_reader<R: Read + Seek>(mut reader: R) -> Result<ApkScan, ApkError> {
         ..Default::default()
     };
 
-    let limit = archive.len().min(MAX_ENTRIES);
-    if archive.len() > MAX_ENTRIES {
+    let limit = archive.len().min(max_entries);
+    if archive.len() > max_entries {
         summary.truncated = true;
     }
 
@@ -369,12 +378,12 @@ pub fn scan_reader<R: Read + Seek>(mut reader: R) -> Result<ApkScan, ApkError> {
         let compressed_size = entry.compressed_size();
         let declared_size = entry.size();
 
-        let remaining_budget = MAX_TOTAL_UNCOMPRESSED - total_decompressed;
+        let remaining_budget = max_total_uncompressed - total_decompressed;
         if remaining_budget == 0 {
             summary.truncated = true;
             break;
         }
-        if declared_size > MAX_ENTRY_SIZE || declared_size > remaining_budget {
+        if declared_size > max_entry_size || declared_size > remaining_budget {
             entries.push(EntryInfo::failed(
                 name,
                 compressed_size,
@@ -384,7 +393,7 @@ pub fn scan_reader<R: Read + Seek>(mut reader: R) -> Result<ApkScan, ApkError> {
             continue;
         }
 
-        let allowed = MAX_ENTRY_SIZE.min(remaining_budget);
+        let allowed = max_entry_size.min(remaining_budget);
         let analysis = match analyze_entry(&mut entry, allowed) {
             Ok(a) => a,
 
@@ -398,7 +407,7 @@ pub fn scan_reader<R: Read + Seek>(mut reader: R) -> Result<ApkScan, ApkError> {
                     "actual entry size exceeds limit".into(),
                 ));
 
-                if total_decompressed >= MAX_TOTAL_UNCOMPRESSED {
+                if total_decompressed >= max_total_uncompressed {
                     summary.truncated = true;
                     break;
                 }
@@ -502,6 +511,64 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
+    fn convert_to_zip64(mut zip: Vec<u8>) -> Vec<u8> {
+        let eocd = zip
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
+            .expect("standard EOCD not found");
+
+        let entries_on_disk =
+            u16::from_le_bytes(zip[eocd + 8..eocd + 10].try_into().unwrap()) as u64;
+
+        let total_entries =
+            u16::from_le_bytes(zip[eocd + 10..eocd + 12].try_into().unwrap()) as u64;
+
+        let central_dir_size =
+            u32::from_le_bytes(zip[eocd + 12..eocd + 16].try_into().unwrap()) as u64;
+
+        let central_dir_offset =
+            u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().unwrap()) as u64;
+
+        let zip64_offset = eocd as u64;
+
+        let mut zip64_eocd = Vec::with_capacity(56);
+
+        zip64_eocd.extend_from_slice(&[0x50, 0x4b, 0x06, 0x06]);
+        zip64_eocd.extend_from_slice(&44u64.to_le_bytes());
+        zip64_eocd.extend_from_slice(&45u16.to_le_bytes());
+        zip64_eocd.extend_from_slice(&45u16.to_le_bytes());
+        zip64_eocd.extend_from_slice(&0u32.to_le_bytes());
+        zip64_eocd.extend_from_slice(&0u32.to_le_bytes());
+        zip64_eocd.extend_from_slice(&entries_on_disk.to_le_bytes());
+        zip64_eocd.extend_from_slice(&total_entries.to_le_bytes());
+        zip64_eocd.extend_from_slice(&central_dir_size.to_le_bytes());
+        zip64_eocd.extend_from_slice(&central_dir_offset.to_le_bytes());
+
+        let mut locator = Vec::with_capacity(20);
+
+        locator.extend_from_slice(&[0x50, 0x4b, 0x06, 0x07]);
+        locator.extend_from_slice(&0u32.to_le_bytes());
+        locator.extend_from_slice(&zip64_offset.to_le_bytes());
+        locator.extend_from_slice(&1u32.to_le_bytes());
+
+        let mut zip64_records = zip64_eocd;
+        zip64_records.extend_from_slice(&locator);
+
+        zip.splice(eocd..eocd, zip64_records);
+
+        let new_eocd = eocd + 76;
+
+        zip[new_eocd + 8..new_eocd + 10].copy_from_slice(&u16::MAX.to_le_bytes());
+
+        zip[new_eocd + 10..new_eocd + 12].copy_from_slice(&u16::MAX.to_le_bytes());
+
+        zip[new_eocd + 12..new_eocd + 16].copy_from_slice(&u32::MAX.to_le_bytes());
+
+        zip[new_eocd + 16..new_eocd + 20].copy_from_slice(&u32::MAX.to_le_bytes());
+
+        zip
+    }
+
     fn scan(files: &[(&str, &[u8])]) -> ApkScan {
         scan_reader(Cursor::new(build_zip(files))).unwrap()
     }
@@ -525,6 +592,161 @@ mod tests {
         assert_eq!(r.entries[0].extension_mismatch, Some(true));
         assert_eq!(r.summary.hidden_dex_or_elf_in_assets, 1);
         assert_eq!(r.summary.n_extension_mismatches, 1);
+    }
+
+    #[test]
+    fn valid_zip64_archive_is_detected() {
+        let zip = build_zip(&[("hello.txt", b"hello")]);
+        let zip64 = convert_to_zip64(zip);
+
+        let result = scan_reader(Cursor::new(zip64)).unwrap();
+
+        assert!(result.summary.is_zip64);
+        assert_eq!(result.summary.total_entries, 1);
+        assert_eq!(result.summary.analyzed_entries, 1);
+        assert_eq!(result.entries[0].name, "hello.txt");
+        assert_eq!(result.summary.n_hidden_entries, 0);
+    }
+
+    #[test]
+    fn zip64_archive_with_multiple_entries() {
+        let zip = build_zip(&[
+            ("classes.dex", b"dex\n035\0sample"),
+            ("assets/data.bin", b"some asset data"),
+            ("AndroidManifest.xml", b"<manifest/>"),
+        ]);
+
+        let zip64 = convert_to_zip64(zip);
+
+        let result = scan_reader(Cursor::new(zip64)).unwrap();
+
+        assert!(result.summary.is_zip64);
+        assert_eq!(result.summary.total_entries, 3);
+        assert_eq!(result.summary.analyzed_entries, 3);
+        assert_eq!(result.summary.n_dex, 1);
+    }
+
+    #[test]
+    fn truncated_zip64_eocd_returns_unexpected_eof() {
+        let mut tail = vec![0u8; 20];
+
+        tail[0..4].copy_from_slice(&[0x50, 0x4b, 0x06, 0x07]);
+
+        tail[4..8].copy_from_slice(&0u32.to_le_bytes());
+
+        tail[8..16].copy_from_slice(&0u64.to_le_bytes());
+
+        tail[16..20].copy_from_slice(&1u32.to_le_bytes());
+
+        let mut reader = Cursor::new(vec![0u8; 10]);
+
+        let result = read_zip64_entry_count(&mut reader, &tail, 20, 100);
+
+        let error = result.unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn invalid_zip64_locator_is_not_detected() {
+        let zip = build_zip(&[("hello.txt", b"hello")]);
+        let mut zip64 = convert_to_zip64(zip);
+
+        let eocd = zip64
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
+            .unwrap();
+
+        // Corrupt the ZIP64 locator signature.
+        let locator = eocd - 20;
+
+        zip64[locator..locator + 4].copy_from_slice(b"BAD!");
+
+        let mut cursor = Cursor::new(zip64);
+
+        let metadata = declared_entry_count(&mut cursor).unwrap();
+
+        assert_eq!(metadata, None);
+    }
+
+    #[test]
+    fn invalid_zip64_record_size_is_not_detected() {
+        let zip = build_zip(&[("hello.txt", b"hello")]);
+        let mut zip64 = convert_to_zip64(zip);
+        let eocd = zip64
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
+            .unwrap();
+        let zip64_eocd = eocd - 76;
+        let record_size_offset = zip64_eocd + 4;
+
+        zip64[record_size_offset..record_size_offset + 8].copy_from_slice(&43u64.to_le_bytes());
+
+        let mut cursor = Cursor::new(zip64);
+        let metadata = declared_entry_count(&mut cursor).unwrap();
+
+        assert_eq!(metadata, None);
+    }
+
+    #[test]
+    fn entry_size_limit_accepts_exact_size_and_rejects_one_extra_byte() {
+        let data = vec![7u8; 1000];
+
+        let mut exact_reader = Cursor::new(data.clone());
+
+        let exact = analyze_entry(&mut exact_reader, 1000).unwrap();
+
+        assert_eq!(exact.actual_size, 1000);
+
+        let mut oversized_reader = Cursor::new(data);
+
+        let result = analyze_entry(&mut oversized_reader, 999);
+
+        assert!(matches!(
+            result,
+            Err(AnalyzeError::TooLarge { consumed: 1000 })
+        ));
+    }
+
+    #[test]
+    fn invalid_zip64_central_directory_offset_is_not_detected() {
+        let zip = build_zip(&[("hello.txt", b"hello")]);
+        let mut zip64 = convert_to_zip64(zip);
+
+        let eocd = zip64
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
+            .unwrap();
+
+        let zip64_eocd = eocd - 76;
+        let offset_field = zip64_eocd + 48;
+        zip64[offset_field..offset_field + 8].copy_from_slice(&1u64.to_le_bytes());
+
+        let mut cursor = Cursor::new(zip64);
+
+        let metadata = declared_entry_count(&mut cursor).unwrap();
+
+        assert_eq!(metadata, None);
+    }
+
+    #[test]
+    fn invalid_zip64_eocd_signature_is_not_detected() {
+        let zip = build_zip(&[("hello.txt", b"hello")]);
+        let mut zip64 = convert_to_zip64(zip);
+
+        let eocd = zip64
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
+            .unwrap();
+        let zip64_eocd = eocd - 76;
+
+        zip64[zip64_eocd..zip64_eocd + 4].copy_from_slice(b"BAD!");
+
+        let mut cursor = Cursor::new(zip64);
+
+        let metadata = declared_entry_count(&mut cursor).unwrap();
+
+        assert_eq!(metadata, None);
     }
 
     #[test]
@@ -631,6 +853,48 @@ mod tests {
         let declared = declared_entry_count(&mut cursor).unwrap();
 
         assert_eq!(declared, Some(ZipMetadata::Standard(1)));
+    }
+    #[test]
+    fn aggregate_decompression_limit_is_respected() {
+        let zip = build_zip(&[("first.bin", &[1u8; 6]), ("second.bin", &[2u8; 6])]);
+
+        let result = scan_reader_with_limits(Cursor::new(zip), 100, 10, 10).unwrap();
+
+        assert_eq!(result.summary.total_entries, 2);
+        assert_eq!(result.summary.analyzed_entries, 1);
+        assert_eq!(result.summary.total_decompressed_bytes, 6);
+
+        assert!(result.entries[1].error.is_some());
+
+        assert_eq!(
+            result.entries[1].error.as_deref(),
+            Some("skipped: exceeds size limit")
+        );
+    }
+
+    #[test]
+    fn aggregate_limit_detects_streaming_overrun() {
+        let max_total = 10u64;
+        let first_data = vec![1u8; 6];
+        let mut first_reader = Cursor::new(first_data);
+        let first = analyze_entry(&mut first_reader, max_total).unwrap();
+        let mut total_decompressed = first.actual_size;
+        assert_eq!(total_decompressed, 6);
+        let remaining_budget = max_total - total_decompressed;
+        assert_eq!(remaining_budget, 4);
+        let second_data = vec![2u8; 6];
+        let mut second_reader = Cursor::new(second_data);
+        let second = analyze_entry(&mut second_reader, remaining_budget);
+        match second {
+            Err(AnalyzeError::TooLarge { consumed }) => {
+                assert_eq!(consumed, 5);
+                total_decompressed += consumed;
+            }
+            _ => panic!("Expected streaming size-limit error"),
+        }
+
+        assert_eq!(total_decompressed, 11);
+        assert_eq!(total_decompressed, max_total + 1);
     }
 
     #[test]
