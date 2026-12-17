@@ -425,8 +425,11 @@ pub fn scan_reader_with_limits<R: Read + Seek>(
                     format!("read error: {source}"),
                 ));
 
-                summary.truncated = true;
-                break;
+                if total_decompressed >= max_total_uncompressed {
+                    summary.truncated = true;
+                    break;
+                }
+                continue;
             }
         };
         total_decompressed += analysis.actual_size;
@@ -625,6 +628,66 @@ mod tests {
         assert_eq!(result.summary.analyzed_entries, 3);
         assert_eq!(result.summary.n_dex, 1);
     }
+    #[test]
+fn corrupt_entry_does_not_stop_the_scan() {
+    let mut zip = build_zip(&[
+        ("first.bin", b"first entry"),
+        ("corrupt.bin", b"corrupted entry"),
+        ("last.bin", b"last entry"),
+    ]);
+
+    let signature = [0x50, 0x4b, 0x03, 0x04];
+    let header = zip
+        .windows(4)
+        .position(|window| window == signature)
+        .expect("First local file header not found");
+    let mut offset = header;
+    for _ in 0..2 {
+        let filename_len =
+            u16::from_le_bytes(zip[offset + 26..offset + 28].try_into().unwrap())
+                as usize;
+        let extra_len =
+            u16::from_le_bytes(zip[offset + 28..offset + 30].try_into().unwrap())
+                as usize;
+        offset += 30 + filename_len + extra_len;
+        let compressed_size =
+            u32::from_le_bytes(zip[header + 18..header + 22].try_into().unwrap())
+                as usize;
+        offset += compressed_size;
+        if offset + 4 <= zip.len()
+            && zip[offset..offset + 4] == signature
+        {
+            let name_len =
+                u16::from_le_bytes(zip[offset + 26..offset + 28].try_into().unwrap())
+                    as usize;
+
+            let name = std::str::from_utf8(
+                &zip[offset + 30..offset + 30 + name_len]
+            ).unwrap();
+
+            if name == "corrupt.bin" {
+                break;
+            }
+        }
+    }
+    let data_offset = offset + 30
+        + u16::from_le_bytes(zip[offset + 26..offset + 28].try_into().unwrap())
+            as usize
+        + u16::from_le_bytes(zip[offset + 28..offset + 30].try_into().unwrap())
+            as usize;
+    zip[data_offset] ^= 0xFF;
+    let result = scan_reader(Cursor::new(zip)).unwrap();
+    assert_eq!(result.summary.total_entries, 3);
+    assert_eq!(result.entries.len(), 3);
+    assert!(result.entries[0].error.is_none());
+    assert!(result.entries[1].error.is_some());
+    assert!(result.entries[2].error.is_none());
+    assert_eq!(result.entries[2].name, "last.bin");
+    assert_eq!(result.summary.analyzed_entries, 2);
+    assert_eq!(result.summary.n_errors, 1);
+
+    assert!(!result.summary.truncated);
+}
 
     #[test]
     fn truncated_zip64_eocd_returns_unexpected_eof() {
