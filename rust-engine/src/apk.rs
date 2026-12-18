@@ -73,6 +73,7 @@ pub struct Summary {
     pub total_decompressed_bytes: u64,
     pub truncated: bool,
     pub is_zip64: bool,
+    pub central_directory_verified: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -331,7 +332,7 @@ pub fn scan_reader_with_limits<R: Read + Seek>(
     max_total_uncompressed: u64,
 ) -> Result<ApkScan, ApkError> {
     let metadata = declared_entry_count(&mut reader)?;
-
+    let central_directory_verified = metadata.is_some();
     let mut archive = ZipArchive::new(reader)?;
 
     let (n_hidden_entries, is_zip64) = match metadata {
@@ -345,6 +346,7 @@ pub fn scan_reader_with_limits<R: Read + Seek>(
     let mut summary = Summary {
         total_entries: archive.len(),
         n_hidden_entries,
+        central_directory_verified,
         is_zip64,
         ..Default::default()
     };
@@ -586,6 +588,28 @@ mod tests {
                 (x >> 8) as u8
             })
             .collect()
+    }
+    #[test]
+fn central_directory_is_unverified_for_prefixed_zip() {
+    let zip = build_zip(&[("hello.txt", b"hello")]);
+
+    let mut prefixed_zip = b"PREFIX".to_vec();
+    prefixed_zip.extend_from_slice(&zip);
+
+    let result = scan_reader(Cursor::new(prefixed_zip)).unwrap();
+
+    assert!(!result.summary.central_directory_verified);
+    assert_eq!(result.summary.n_hidden_entries, 0);
+    assert_eq!(result.summary.analyzed_entries, 1);
+}
+
+    #[test]
+    fn central_directory_is_verified_for_standard_zip() {
+        let zip = build_zip(&[("hello.txt", b"hello")]);
+
+        let result = scan_reader(Cursor::new(zip)).unwrap();
+
+        assert!(result.summary.central_directory_verified);
     }
 
     #[test]

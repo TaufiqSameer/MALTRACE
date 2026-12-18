@@ -3,6 +3,14 @@
 # MALTRACE - Root Git Ignore
 # ==========================================
 
+# ---------- MALTRACE Analysis Data ----------
+# Never commit actual malware samples or uploaded executables.
+malware_samples/
+samples/
+uploads/
+quarantine/
+*.apk
+
 # ---------- Python ----------
 __pycache__/
 *.py[cod]
@@ -39,6 +47,11 @@ htmlcov/
 *.key
 secrets/
 credentials/
+
+# ---------- Executable binaries ----------
+*.exe
+*.dll
+*.sys
 
 # ---------- Rust ----------
 **/target/
