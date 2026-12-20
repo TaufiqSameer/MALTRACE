@@ -896,6 +896,21 @@ fn corrupt_entry_does_not_stop_the_scan() {
     }
 
     #[test]
+fn embedded_zip_in_assets_is_detected() {
+    let embedded_zip = build_zip(&[
+        ("nested.txt", b"this is inside the embedded archive"),
+    ]);
+
+    let result = scan(&[
+        ("assets/embedded.zip", &embedded_zip),
+    ]);
+
+    assert_eq!(result.summary.analyzed_entries, 1);
+    assert_eq!(result.entries[0].detected_type.as_deref(), Some("Zip"));
+    assert_eq!(result.summary.embedded_archives_in_assets, 1);
+}
+
+    #[test]
     fn analyze_entry_stops_at_limit() {
         let data = vec![1u8; 1000];
         let res = analyze_entry(&mut &data[..], 999);

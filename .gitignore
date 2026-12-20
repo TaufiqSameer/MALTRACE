@@ -3,42 +3,7 @@
 # MALTRACE - Root Git Ignore
 # ==========================================
 
-# ---------- MALTRACE Analysis Data ----------
-# Never commit actual malware samples or uploaded executables.
-malware_samples/
-samples/
-uploads/
-quarantine/
-*.apk
-
-# ---------- Python ----------
-__pycache__/
-*.py[cod]
-*$py.class
-*.pyd
-.Python
-
-# Virtual environments
-.venv/
-venv/
-env/
-ENV/
-
-# Python package/build artifacts
-build/
-dist/
-*.egg-info/
-.eggs/
-
-# Python testing and coverage
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-.tox/
-
-# ---------- Environment & Secrets ----------
+# ---------- Environment / Secrets ----------
 .env
 .env.*
 !.env.example
@@ -48,97 +13,123 @@ htmlcov/
 secrets/
 credentials/
 
-# ---------- Executable binaries ----------
-*.exe
-*.dll
-*.sys
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.ipynb_checkpoints/
+.coverage
+.coverage.*
+htmlcov/
+pytest-report/
 
 # ---------- Rust ----------
-**/target/
+target/
 **/*.rs.bk
+*.pdb
 
 # Keep Cargo.lock committed for reproducible builds.
-# Do NOT ignore Cargo.lock.
+# Do not ignore Cargo.lock.
 
-# ---------- Node.js / React ----------
+# ---------- JavaScript / React / Node ----------
 node_modules/
 dist/
 build/
 .next/
 .nuxt/
-.output/
 .vite/
+.parcel-cache/
 coverage/
 *.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
-# ---------- MALTRACE Analysis Data ----------
-# Never commit actual malware samples or uploaded executables.
-malware_samples/
+# Keep package-lock.json, pnpm-lock.yaml and yarn.lock.
+
+# ---------- MALTRACE Rust Fuzzing ----------
+# Generated fuzzing corpus (keep curated seeds below).
+rust-engine/fuzz/corpus/
+
+# Generated crash artifacts.
+rust-engine/fuzz/artifacts/
+
+# Fuzzing build outputs.
+rust-engine/fuzz/target/
+rust-engine/fuzz/coverage-build/
+
+# Generated coverage reports and profiling data.
+rust-engine/fuzz/coverage/
+*.profraw
+*.profdata
+
+# IMPORTANT:
+# Keep fuzz/Cargo.toml
+# Keep fuzz/fuzz_targets/
+# Keep fuzz/seeds/
+# Keep manually written regression tests.
+
+# ---------- APKs / Malware Samples ----------
+# Never commit real malware or collected APK datasets.
+*.apk
+*.ap_
+*.dex
+*.odex
+*.vdex
+*.oat
+*.so
+*.dll
+*.exe
+*.bin
+
 samples/
-uploads/
+malware_samples/
+malware-dataset/
+datasets/
 quarantine/
+uploads/
 
-# Generated analysis results
-analysis_output/
-analysis_results/
-reports/generated/
-*.analysis.json
-*.analysis.log
-
-# ---------- ML Artifacts ----------
-# Generated models and large datasets
+# ---------- ML Datasets / Model Outputs ----------
+ml/data/
 ml/datasets/
-ml/models/*.pkl
-ml/models/*.joblib
-ml/models/*.model
+ml/models/
 ml/checkpoints/
 ml/outputs/
+ml/logs/
+*.pkl
+*.joblib
+*.h5
+*.onnx
+*.pt
+*.pth
 
-# ---------- Ghidra ----------
-*.gpr
-*.rep/
-*.lock
-ghidra-projects/
-ghidra_tmp/
-
-# ---------- Databases ----------
-*.db
-*.sqlite
-*.sqlite3
-
-# ---------- Logs & Temporary Files ----------
+# ---------- Logs / Temporary Files ----------
 *.log
 logs/
 tmp/
 temp/
 .cache/
-
-# ---------- IDEs ----------
-.vscode/
-.idea/
+*.tmp
 *.swp
 *.swo
-
-# ---------- Operating Systems ----------
 .DS_Store
 Thumbs.db
-Desktop.ini
+desktop.ini
 
-# ---------- Docker ----------
-# Keep Dockerfile and docker-compose.yml tracked.
-# Ignore local overrides and generated volumes.
-docker-compose.override.yml
-volumes/
-
-# Rust
-**/target/
-**/*.rs.bk
-
-# Executable binaries and malware samples
-*.exe
-*.dll
-*.sys
-*.bin
+# ---------- IDE ----------
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json

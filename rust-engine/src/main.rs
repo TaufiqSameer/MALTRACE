@@ -1,8 +1,6 @@
-mod apk;
+use rust_engine::apk::scan_apk;
 mod entropy;
 mod hashing;
-mod magic;
-use crate::apk::scan_apk;
 use std::{env, path::Path, process};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -48,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     
     println!("{}", serde_json::to_string_pretty(&output)?);
+    
     
     Ok(())
 }
