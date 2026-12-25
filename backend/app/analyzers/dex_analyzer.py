@@ -4,6 +4,17 @@ from pathlib import Path
 from androguard.core.apk import APK
 from androguard.core.dex import DEX
 
+from uuid import uuid4
+
+from app.analyzers.base import BaseAnalyzer
+from app.analyzers.context import AnalysisContext
+from app.models.analyzer_result import AnalyzerResult
+from app.models.evidence import (
+    Evidence,
+    EvidenceOrigin,
+    EvidenceSubject,
+)
+
 
 def analyze_dex(apk_path: str | Path) -> dict:
     apk_path = Path(apk_path)
@@ -55,3 +66,107 @@ def analyze_dex(apk_path: str | Path) -> dict:
         ),
         "dex_files": dex_results,
     }
+    
+class DexAnalyzer(BaseAnalyzer):
+    @property
+    def name(self) -> str:
+        return "dex.metadata"
+
+    @property
+    def version(self) -> str:
+        return "0.1.0"
+
+    def run(self, context: AnalysisContext) -> AnalyzerResult:
+        try:
+            result = analyze_dex(context.apk_path)
+
+        except Exception as exc:
+            return AnalyzerResult(
+                analyzer=self.name,
+                analyzer_version=self.version,
+                status="failed",
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
+        evidence = []
+        warnings = []
+
+        dex_files = result["dex_files"]
+
+        for dex_file in dex_files:
+
+            if dex_file["status"] != "analyzed":
+                warnings.append(
+                    f"{dex_file['name']}: {dex_file['error']}"
+                )
+                continue
+
+            evidence.append(
+                Evidence(
+                    id=f"ev_{uuid4().hex}",
+                    analyzer=self.name,
+                    analyzer_version=self.version,
+                    kind="observation",
+                    category="dex_inventory",
+                    summary=(
+                        f"DEX file identified and parsed: "
+                        f"{dex_file['name']}"
+                    ),
+                    subject=EvidenceSubject(
+                        container=dex_file["name"]
+                    ),
+                    origin=EvidenceOrigin(
+                        label="unknown",
+                        basis="DEX metadata does not establish code ownership",
+                        confidence=0.0,
+                    ),
+                    confidence=1.0,
+                    severity="informational",
+                    limitations=[
+                        "DEX presence does not establish malicious behavior.",
+                        "Successful parsing does not establish code execution.",
+                        "This analyzer currently performs DEX metadata analysis, "
+                        "not advanced API invocation analysis.",
+                    ],
+                    raw={
+                        "dex_name": dex_file["name"],
+                        "size_bytes": dex_file["size_bytes"],
+                        "dex_version": dex_file["dex_version"],
+                        "class_count": dex_file["class_count"],
+                        "method_reference_count": (
+                            dex_file["method_reference_count"]
+                        ),
+                    },
+                )
+            )
+
+        
+        dex_count = result["dex_file_count"]
+        analyzed_count = result["analyzed_count"]
+        failed_count = result["failed_count"]
+
+        error = None
+
+        if dex_count == 0:
+            status = "skipped"
+            warnings.append("No DEX files were found in the APK.")
+
+        elif failed_count > 0 and analyzed_count > 0:
+            status = "partial"
+
+        elif failed_count > 0:
+            status = "failed"
+            error = "All discovered DEX files failed to parse."
+
+        else:
+            status = "ok"
+
+        return AnalyzerResult(
+            analyzer=self.name,
+            analyzer_version=self.version,
+            status=status,
+            evidence=evidence,
+            metadata=result,
+            error=error,
+            warnings=warnings,
+        )

@@ -1,6 +1,16 @@
 
 from pathlib import Path
 import logging
+from uuid import uuid4
+
+from app.analyzers.base import BaseAnalyzer
+from app.analyzers.context import AnalysisContext
+from app.models.analyzer_result import AnalyzerResult
+from app.models.evidence import (
+    Evidence,
+    EvidenceOrigin,
+    EvidenceSubject,
+)
 
 logging.getLogger("androguard").setLevel(logging.WARNING)
 from androguard.core.apk import APK
@@ -205,4 +215,145 @@ def analyze_application_flags(apk) -> dict:
             application.get(f"{ANDROID_NS}allowBackup")
         ),
     }
+    
+class ManifestAnalyzer(BaseAnalyzer):
+    @property
+    def name(self) -> str:
+        return "manifest"
+
+    @property
+    def version(self) -> str:
+        return "0.1.0"
+
+    def run(self, context: AnalysisContext) -> AnalyzerResult:
+        try:
+            result = analyze_manifest(context.apk_path)
+        except Exception as exc:
+            return AnalyzerResult(
+                analyzer=self.name,
+                analyzer_version=self.version,
+                status="failed",
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
+        evidence = []
+
+        security = result["security_analysis"]
+
+        for finding in security["permission_findings"]:
+            permission = finding["permission"]
+
+            evidence.append(
+                Evidence(
+                    id=f"ev_{uuid4().hex}",
+                    analyzer=self.name,
+                    analyzer_version=self.version,
+                    kind="observation",
+                    category="sensitive_permission",
+                    summary=f"Sensitive permission declared: {permission}",
+                    subject=EvidenceSubject(
+                        container="AndroidManifest.xml"
+                    ),
+                    origin=EvidenceOrigin(
+                        label="unknown",
+                        basis="manifest_declaration_does_not_identify_origin",
+                        confidence=0.0,
+                    ),
+                    confidence=1.0,
+                    severity="informational",
+                    limitations=[
+                        "Permission declaration does not prove actual usage.",
+                        "Permission declaration does not establish malicious intent.",
+                    ],
+                    raw=finding,
+                )
+            )
+
+        for component in security["component_export_status"]:
+            if component["exported_declared"] is not True:
+                continue
+
+            evidence.append(
+                Evidence(
+                    id=f"ev_{uuid4().hex}",
+                    analyzer=self.name,
+                    analyzer_version=self.version,
+                    kind="observation",
+                    category="exported_component",
+                    summary=(
+                        f"Component explicitly declares "
+                        f"android:exported=true: {component['name']}"
+                    ),
+                    subject=EvidenceSubject(
+                        container="AndroidManifest.xml"
+                    ),
+                    origin=EvidenceOrigin(
+                        label="unknown",
+                        basis="manifest_declaration_does_not_identify_origin",
+                        confidence=0.0,
+                    ),
+                    confidence=1.0,
+                    severity="informational",
+                    limitations=[
+                        "Exported status alone does not establish exploitability.",
+                        "Intent filters and permission restrictions affect exposure.",
+                    ],
+                    raw=component,
+                )
+            )
+
+        flag_observations = {
+            "debuggable": (
+                "debuggable_enabled",
+                "Application manifest enables debugging.",
+            ),
+            "uses_cleartext_traffic": (
+                "cleartext_traffic_enabled",
+                "Application manifest permits cleartext traffic.",
+            ),
+            "allow_backup": (
+                "backup_allowed",
+                "Application manifest enables backup.",
+            ),
+        }
+
+        for flag, (category, summary) in flag_observations.items():
+            if security["application_flags"].get(flag) is not True:
+                continue
+
+            evidence.append(
+                Evidence(
+                    id=f"ev_{uuid4().hex}",
+                    analyzer=self.name,
+                    analyzer_version=self.version,
+                    kind="observation",
+                    category=category,
+                    summary=summary,
+                    subject=EvidenceSubject(
+                        container="AndroidManifest.xml"
+                    ),
+                    origin=EvidenceOrigin(
+                        label="unknown",
+                        basis="manifest_declaration_does_not_identify_origin",
+                        confidence=0.0,
+                    ),
+                    confidence=1.0,
+                    severity="informational",
+                    limitations=[
+                        "The manifest setting alone does not establish malicious behavior."
+                    ],
+                    raw={
+                        "flag": flag,
+                        "value": True,
+                    },
+                )
+            )
+
+        return AnalyzerResult(
+            analyzer=self.name,
+            analyzer_version=self.version,
+            status="ok",
+            evidence=evidence,
+            metadata=result,
+        )
 
