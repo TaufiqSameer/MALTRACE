@@ -8,7 +8,6 @@ from app.models.evidence import (
     EvidenceOrigin,
     EvidenceSubject,
 )
-from collections import Counter
 from app.services.rust_engine import (
     analyze_apk as analyze_rust_apk,
     RustEngineError,
@@ -219,15 +218,6 @@ class RustStructuralAnalyzer(BaseAnalyzer):
             if has_errors or is_truncated or directory_unverified
             else "ok"
         )
-        print("\nEvidence category counts:")
-        print(Counter(item.category for item in evidence))
-
-        print("\nAll evidence:")
-        for item in evidence:
-            print(
-                f"{item.category:30} "
-                f"{item.subject.container}"
-            )
         return AnalyzerResult(
             analyzer=self.name,
             analyzer_version=self.version,
