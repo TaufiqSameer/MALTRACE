@@ -7,7 +7,7 @@ from app.analyzers.rust_analyzer import RustStructuralAnalyzer
 
 from app.models.analysis_report import AnalysisReport
 from app.models.analyzer_result import AnalyzerResult
-
+from app.analyzers.dex_behavior_analyzer import DexBehaviorAnalyzer
 
 class AnalysisOrchestrator:
 
@@ -20,6 +20,7 @@ class AnalysisOrchestrator:
             analyzers = [
                 ManifestAnalyzer(),
                 DexAnalyzer(),
+                DexBehaviorAnalyzer(),
                 RustStructuralAnalyzer(),
             ]
 

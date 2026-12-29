@@ -109,3 +109,28 @@ def test_evidence_default_collections_are_independent():
 
     assert second.refs == []
     assert second.raw == {}
+    
+def test_evidence_accepts_unknown_reachability():
+
+    evidence = Evidence(
+        id="ev_unknown_reachability",
+        analyzer="dex.behavior",
+        analyzer_version="0.1.0",
+        kind="observation",
+        category="sensitive_api_reference",
+        summary="Sensitive API reference identified.",
+        subject=EvidenceSubject(
+            class_name="Lcom/example/app/MainActivity;",
+            method="onCreate",
+        ),
+        origin=EvidenceOrigin(
+            label="app",
+            basis="class_namespace_matches_manifest_package",
+            confidence=0.9,
+        ),
+        confidence=1.0,
+        severity="informational",
+        reachability="unknown",
+    )
+
+    assert evidence.reachability == "unknown"

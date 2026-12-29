@@ -92,10 +92,11 @@ def test_default_analyzers_are_registered():
     ]
 
     assert analyzer_names == [
-        "manifest",
-        "dex.metadata",
-        "rust.structural",
-    ]
+    "manifest",
+    "dex.metadata",
+    "dex.behavior",
+    "rust.structural",
+]
 
 
 def test_empty_analyzer_list_is_rejected():

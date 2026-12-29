@@ -43,7 +43,8 @@ class Evidence(BaseModel):
     reachability: Literal[
         "reachable_from_entrypoint",
         "reachable_from_exported_component",
-        "not_reached"
+        "not_reached",
+        "unknown",
     ] | None = None
 
     limitations: list[str] = Field(default_factory=list)
