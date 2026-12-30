@@ -82,10 +82,19 @@ def main():
     print("-" * 60)
 
     for item in report.evidence:
+
+        if item.subject.class_name:
+            location = (
+                f"{item.subject.class_name}"
+                f" -> {item.subject.method or '<unknown method>'}"
+            )
+        else:
+            location = item.subject.container or "<unknown location>"
+
         print(
             f"[{item.severity.upper():13}] "
             f"{item.category:30} "
-            f"{item.subject.container}"
+            f"{location}"
         )
 
     print("\nAnalysis completed.")

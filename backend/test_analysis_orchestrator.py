@@ -78,9 +78,6 @@ class MockAnalyzer(BaseAnalyzer):
         )
 
 
-# --------------------------------------------------
-# Initialization tests
-# --------------------------------------------------
 
 def test_default_analyzers_are_registered():
 
@@ -150,9 +147,6 @@ def test_orchestrator_combines_evidence(tmp_path):
     assert report.file_name == context.file_name
 
 
-# --------------------------------------------------
-# Failure isolation tests
-# --------------------------------------------------
 
 def test_one_analyzer_failure_does_not_stop_others(tmp_path):
 
