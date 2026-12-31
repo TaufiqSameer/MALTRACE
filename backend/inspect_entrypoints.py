@@ -22,6 +22,11 @@ def main():
         print(f"[{index}] {entry.component_type.upper()}")
         print(f"Declared name:       {entry.declared_name}")
         print(f"Implementation:      {entry.implementation_class}")
+        print(
+    f"Component origin:    {entry.component_origin.label} "
+    f"(confidence={entry.component_origin.confidence:.2f})"
+)
+        print(f"Origin basis:        {entry.component_origin.basis}")
         print(f"Exported:            {entry.exported}")
         print(f"Intent filter:       {entry.has_intent_filter}")
         print(f"Permission:          {entry.permission}")
@@ -35,6 +40,11 @@ def main():
                 f"    Class: {callback.implementation_class}\n"
                 f"    Inheritance depth: {callback.inheritance_depth}"
             )
+            print(
+    f"    Callback origin: {callback.callback_origin.label} "
+    f"(confidence={callback.callback_origin.confidence:.2f})"
+)
+            print(f"    Origin basis: {callback.callback_origin.basis}")
 
     if result.warnings:
         print("\nWarnings:")

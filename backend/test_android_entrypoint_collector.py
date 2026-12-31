@@ -4,7 +4,7 @@ from app.analyzers.android_entrypoint_collector import (
     AndroidEntryPointCollector,
 )
 
-
+from app.services.origin_attributor import OriginAttributor
 NS = "http://schemas.android.com/apk/res/android"
 
 def test_explicit_default_application_is_not_collected(monkeypatch):
@@ -152,6 +152,7 @@ def test_resolves_relative_activity_name():
         exported=True,
         has_intent_filter=True,
         permission=None,
+        origin_attributor=OriginAttributor("com.example"),
     )
 
     assert result.implementation_class == "Lcom/example/MainActivity;"
@@ -175,6 +176,7 @@ def test_collects_activity_callback():
     result = collector._collect_component(
         dx, "activity", "com.example.MainActivity",
         "com.example.MainActivity", True, True, None,
+        origin_attributor=OriginAttributor("com.example"),
     )
 
     assert len(result.callbacks) == 1
@@ -208,6 +210,7 @@ def test_nearest_override_wins():
     result = collector._collect_component(
         dx, "activity", "com.example.MainActivity",
         "com.example.MainActivity", True, True, None,
+        origin_attributor=OriginAttributor("com.example"),
     )
 
     implementations = {
@@ -232,6 +235,7 @@ def test_records_external_superclass_boundary():
     result = collector._collect_component(
         dx, "activity", "com.example.MainActivity",
         "com.example.MainActivity", True, True, None,
+        origin_attributor=OriginAttributor("com.example"),
     )
 
     assert result.hierarchy_status == "external_boundary"
@@ -244,7 +248,7 @@ def test_missing_component_class_is_reported():
     collector = AndroidEntryPointCollector()
     result = collector._collect_component(
         dx, "activity", "com.example.Missing",
-        "com.example.Missing", False, False, None,
+        "com.example.Missing", False, False, None,origin_attributor=OriginAttributor("com.example"),
     )
 
     assert result.hierarchy_status == "class_not_found"
@@ -398,7 +402,7 @@ def test_callback_with_wrong_descriptor_is_ignored():
     collector = AndroidEntryPointCollector()
     result = collector._collect_component(
         dx, "activity", "com.example.MainActivity",
-        "com.example.MainActivity", True, True, None,
+        "com.example.MainActivity", True, True, None,origin_attributor=OriginAttributor("com.example"),
     )
 
     assert result.callbacks == ()
@@ -416,7 +420,87 @@ def test_hierarchy_cycle_is_detected():
     collector = AndroidEntryPointCollector()
     result = collector._collect_component(
         dx, "activity", "com.example.First",
-        "com.example.First", True, False, None,
+        "com.example.First", True, False, None,origin_attributor=OriginAttributor("com.example"),
     )
 
     assert result.hierarchy_status == "cycle_detected"
+    
+def test_component_and_callback_origins_are_attributed_separately(
+    monkeypatch,
+):
+    activity = "Lcom/example/MainActivity;"
+    flutter = "Lio/flutter/embedding/android/FlutterActivity;"
+    android = "Landroid/app/Activity;"
+
+    root = manifest_with_activity()
+    apk = FakeAPK(root)
+
+    dx = FakeAnalysis({
+        activity: FakeClassAnalysis(superclass=flutter),
+        flutter: FakeClassAnalysis(
+            superclass=android,
+            methods=[
+                method(
+                    flutter,
+                    "onCreate",
+                    "(Landroid/os/Bundle;)V",
+                )
+            ],
+        ),
+        android: FakeClassAnalysis(external=True),
+    })
+
+    monkeypatch.setattr(
+        "androguard.misc.AnalyzeAPK",
+        lambda _path: (apk, [], dx),
+    )
+
+    result = AndroidEntryPointCollector().collect("sample.apk")
+
+    entry = result.entry_points[0]
+    callback = next(
+        item for item in entry.callbacks
+        if item.name == "onCreate"
+    )
+
+    assert entry.component_origin.label == "app"
+    assert callback.callback_origin.label == "framework"
+    assert callback.implementation_class == flutter
+    assert callback.inheritance_depth == 1
+
+
+def test_library_component_origin_is_preserved(monkeypatch):
+    root = ET.Element("manifest", {"package": "com.example"})
+    application = ET.SubElement(root, "application")
+
+    ET.SubElement(
+        application,
+        "provider",
+        {
+            f"{{{NS}}}name":
+                "androidx.startup.InitializationProvider",
+            f"{{{NS}}}exported": "false",
+        },
+    )
+
+    descriptor = "Landroidx/startup/InitializationProvider;"
+
+    apk = FakeAPK(root)
+    dx = FakeAnalysis({
+        descriptor: FakeClassAnalysis(
+            methods=[
+                method(descriptor, "onCreate", "()Z")
+            ]
+        )
+    })
+
+    monkeypatch.setattr(
+        "androguard.misc.AnalyzeAPK",
+        lambda _path: (apk, [], dx),
+    )
+
+    result = AndroidEntryPointCollector().collect("sample.apk")
+    entry = result.entry_points[0]
+
+    assert entry.component_origin.label == "known_library"
+    assert entry.callbacks[0].callback_origin.label == "known_library"
