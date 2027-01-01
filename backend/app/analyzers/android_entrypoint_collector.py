@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
-import xml.etree.ElementTree as ET
 
 from app.analyzers.android_entrypoint_catalog import (
     COMPONENT_CALLBACKS,
@@ -15,10 +14,28 @@ from app.services.origin_attributor import OriginAttributor
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
 
+# ---------------------------------------------------------------------
+# Data models
+# ---------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ComponentConstructor:
+    """
+    Represents a constructor declared directly by a manifest component.
+    """
+
+    implementation_class: str
+    descriptor: str
+    origin: EvidenceOrigin
 
 
 @dataclass(frozen=True)
 class CallbackImplementation:
+    """
+    Represents an Android callback implementation discovered
+    in the component's inheritance hierarchy.
+    """
+
     name: str
     descriptor: str
     implementation_class: str
@@ -28,6 +45,11 @@ class CallbackImplementation:
 
 @dataclass(frozen=True)
 class EntryPoint:
+    """
+    Represents a manifest-declared Android component and its
+    discovered constructors and callback implementations.
+    """
+
     component_type: str
     declared_name: str
     implementation_class: str
@@ -38,28 +60,45 @@ class EntryPoint:
     callbacks: tuple[CallbackImplementation, ...]
     hierarchy_status: str
     unresolved_superclass: str | None = None
+    component_constructor: ComponentConstructor | None = None
 
 
 @dataclass(frozen=True)
 class EntryPointCollection:
+    """
+    Collection of Android entrypoint candidates for an APK.
+    """
+
     package_name: str
     entry_points: tuple[EntryPoint, ...]
     warnings: tuple[str, ...] = ()
 
+
+# ---------------------------------------------------------------------
+# Manifest helper functions
+# ---------------------------------------------------------------------
+
 def _android_attr(element: Any, name: str) -> str | None:
     """Read an Android-namespaced manifest attribute."""
-    return element.get(f"{{{ANDROID_NS}}}{name}")
+
+    return element.get(
+        f"{{{ANDROID_NS}}}{name}"
+    )
 
 
-def _resolve_class_name(name: str, package_name: str) -> str:
+def _resolve_class_name(
+    name: str,
+    package_name: str,
+) -> str:
     """
-    Resolve manifest class names into fully qualified Java class names.
+    Resolve manifest class names into fully qualified Java names.
 
     Examples:
         .MainActivity -> com.example.MainActivity
         MainActivity  -> com.example.MainActivity
         com.foo.Main  -> com.foo.Main
     """
+
     if name.startswith("."):
         return f"{package_name}{name}"
 
@@ -71,11 +110,13 @@ def _resolve_class_name(name: str, package_name: str) -> str:
 
 def _to_descriptor(class_name: str) -> str:
     """Convert a fully qualified Java class name to a DEX descriptor."""
+
     return f"L{class_name.replace('.', '/')};"
 
 
 def _parse_exported(value: str | None) -> bool | None:
     """Parse the manifest exported attribute without guessing."""
+
     if value is None:
         return None
 
@@ -92,6 +133,7 @@ def _parse_exported(value: str | None) -> bool | None:
 
 def _get_manifest_root(apk: Any) -> Any:
     """Retrieve the Android manifest XML root element."""
+
     manifest = apk.get_android_manifest_xml()
 
     if hasattr(manifest, "getroot"):
@@ -100,22 +142,30 @@ def _get_manifest_root(apk: Any) -> Any:
     return manifest
 
 
+# ---------------------------------------------------------------------
+# Android EntryPoint Collector
+# ---------------------------------------------------------------------
 
 class AndroidEntryPointCollector:
     """
-    Collect manifest-declared Android components and callback implementations.
+    Collect manifest-declared Android components, constructors
+    and callback implementations.
 
     Responsibilities:
+
         1. Parse Android manifest components.
         2. Resolve component names.
         3. Handle activity aliases.
         4. Walk component inheritance hierarchies.
         5. Identify callback implementations using exact signatures.
-        6. Attribute component and callback origins.
-        7. Preserve unresolved hierarchy boundaries.
+        6. Identify no-argument constructors declared by components.
+        7. Attribute component, constructor and callback origins.
+        8. Preserve unresolved hierarchy boundaries.
 
     This collector does not calculate call-graph reachability.
-    Finding a callback implementation does not prove that it executes.
+
+    Finding a constructor or callback implementation does not prove
+    that it executes in every application scenario.
     """
 
     COMPONENT_TAGS = {
@@ -126,25 +176,46 @@ class AndroidEntryPointCollector:
         "provider": "provider",
     }
 
-    def __init__(self, max_hierarchy_depth: int = 15) -> None:
-        if max_hierarchy_depth < 1:
+    def __init__(
+        self,
+        max_hierarchy_depth: int = 15,
+    ) -> None:
+
+        if (
+            not isinstance(max_hierarchy_depth, int)
+            or isinstance(max_hierarchy_depth, bool)
+            or max_hierarchy_depth < 1
+        ):
             raise ValueError(
-                "max_hierarchy_depth must be at least 1"
+                "max_hierarchy_depth must be a positive integer"
             )
 
         self.max_hierarchy_depth = max_hierarchy_depth
 
+    # -----------------------------------------------------------------
+    # Public APK collection method
+    # -----------------------------------------------------------------
 
-    def collect(self, apk_path: str) -> EntryPointCollection:
+    def collect(
+        self,
+        apk_path: str,
+    ) -> EntryPointCollection:
         """
         Load an APK and collect its Android entrypoints.
         """
+
         from androguard.misc import AnalyzeAPK
 
         apk, _dex_objects, dx = AnalyzeAPK(apk_path)
 
-        return self.collect_from_analysis(apk, dx)
+        return self.collect_from_analysis(
+            apk,
+            dx,
+        )
 
+    # -----------------------------------------------------------------
+    # Reuse existing Androguard analysis
+    # -----------------------------------------------------------------
 
     def collect_from_analysis(
         self,
@@ -171,7 +242,9 @@ class AndroidEntryPointCollector:
                 "Could not determine APK package name"
             )
 
-        origin_attributor = OriginAttributor(package_name)
+        origin_attributor = OriginAttributor(
+            package_name
+        )
 
         application = root.find("application")
 
@@ -197,17 +270,22 @@ class AndroidEntryPointCollector:
         )
 
         if application_name:
+
             resolved = _resolve_class_name(
                 application_name,
                 package_name,
             )
 
+            
             if resolved == "android.app.Application":
+
                 warnings.append(
                     "Manifest explicitly names the platform default "
                     "Application class; no custom Application entrypoint."
                 )
+
             else:
+
                 entry_points.append(
                     self._collect_component(
                         dx=dx,
@@ -224,11 +302,10 @@ class AndroidEntryPointCollector:
                     )
                 )
 
-        # -------------------------------------------------------------
-        # Activity, Service, Receiver and Provider components
-        # -------------------------------------------------------------
+
 
         for element in list(application):
+
             tag = element.tag
 
             if tag not in self.COMPONENT_TAGS:
@@ -242,9 +319,11 @@ class AndroidEntryPointCollector:
             )
 
             if not declared_name:
+
                 warnings.append(
                     f"Skipping {tag} without android:name"
                 )
+
                 continue
 
             resolved_declared_name = _resolve_class_name(
@@ -252,34 +331,34 @@ class AndroidEntryPointCollector:
                 package_name,
             )
 
-            # ---------------------------------------------------------
-            # Activity alias handling
-            # ---------------------------------------------------------
+            
 
             if tag == "activity-alias":
+
                 target_name = _android_attr(
                     element,
                     "targetActivity",
                 )
 
                 if not target_name:
+
                     warnings.append(
                         f"Activity alias {resolved_declared_name} "
                         "has no targetActivity"
                     )
+
                     continue
 
                 implementation_name = _resolve_class_name(
                     target_name,
                     package_name,
                 )
+
             else:
+
                 implementation_name = resolved_declared_name
 
-            # ---------------------------------------------------------
-            # Intent filter and permission metadata
-            # ---------------------------------------------------------
-
+           
             has_intent_filter = any(
                 child.tag == "intent-filter"
                 for child in list(element)
@@ -290,9 +369,7 @@ class AndroidEntryPointCollector:
                 or _android_attr(application, "permission")
             )
 
-            # ---------------------------------------------------------
-            # Collect component
-            # ---------------------------------------------------------
+        
 
             entry_points.append(
                 self._collect_component(
@@ -301,7 +378,10 @@ class AndroidEntryPointCollector:
                     declared_name=resolved_declared_name,
                     implementation_name=implementation_name,
                     exported=_parse_exported(
-                        _android_attr(element, "exported")
+                        _android_attr(
+                            element,
+                            "exported",
+                        )
                     ),
                     has_intent_filter=has_intent_filter,
                     permission=permission,
@@ -315,6 +395,9 @@ class AndroidEntryPointCollector:
             warnings=tuple(warnings),
         )
 
+    # -----------------------------------------------------------------
+    # Component and callback collection
+    # -----------------------------------------------------------------
 
     def _collect_component(
         self,
@@ -328,14 +411,16 @@ class AndroidEntryPointCollector:
         origin_attributor: OriginAttributor,
     ) -> EntryPoint:
         """
-        Collect callback implementations for a single manifest component.
+        Collect callback implementations and constructors for one
+        manifest-declared component.
 
-        The inheritance hierarchy is traversed from the component class
-        towards its superclasses.
+        Callback discovery walks the inheritance hierarchy.
 
         For each callback signature, the nearest internal implementation
-        is retained. Superclass implementations are not allowed to
-        overwrite a child override.
+        is retained.
+
+        Constructor discovery only considers constructors declared
+        directly by the component class (inheritance depth zero).
         """
 
         callbacks = COMPONENT_CALLBACKS.get(
@@ -348,7 +433,10 @@ class AndroidEntryPointCollector:
             CallbackImplementation,
         ] = {}
 
-        
+        component_constructor: ComponentConstructor | None = None
+
+    
+
         component_origin = origin_attributor.classify(
             _to_descriptor(implementation_name)
         )
@@ -362,12 +450,15 @@ class AndroidEntryPointCollector:
         unresolved_superclass: str | None = None
         hierarchy_status = "complete"
 
+        
 
         for depth in range(self.max_hierarchy_depth):
 
             if current_descriptor in visited:
+
                 hierarchy_status = "cycle_detected"
                 unresolved_superclass = current_descriptor
+
                 break
 
             visited.add(current_descriptor)
@@ -377,15 +468,18 @@ class AndroidEntryPointCollector:
             )
 
             if class_analysis is None:
+
                 hierarchy_status = "class_not_found"
                 unresolved_superclass = current_descriptor
+
                 break
 
             if class_analysis.is_external():
+
                 hierarchy_status = "external_boundary"
                 unresolved_superclass = current_descriptor
-                break
 
+                break
 
 
             for method_analysis in class_analysis.get_methods():
@@ -395,6 +489,7 @@ class AndroidEntryPointCollector:
 
                 method = method_analysis.get_method()
 
+            
                 if method.get_class_name() != current_descriptor:
                     continue
 
@@ -404,6 +499,23 @@ class AndroidEntryPointCollector:
                     method.get_descriptor()
                 )
 
+                
+                if (
+                    depth == 0
+                    and name == "<init>"
+                    and descriptor == "()V"
+                    and component_constructor is None
+                ):
+
+                    component_constructor = ComponentConstructor(
+                        implementation_class=current_descriptor,
+                        descriptor=descriptor,
+                        origin=origin_attributor.classify(
+                            current_descriptor
+                        ),
+                    )
+
+
                 signature = (
                     name,
                     descriptor,
@@ -412,7 +524,6 @@ class AndroidEntryPointCollector:
                 if signature not in callbacks:
                     continue
 
-    
                 if signature not in found_callbacks:
 
                     found_callbacks[signature] = (
@@ -438,14 +549,18 @@ class AndroidEntryPointCollector:
             current_descriptor = superclass
 
         else:
+
             hierarchy_status = "depth_limit"
             unresolved_superclass = current_descriptor
+
+
 
         ordered_callbacks = tuple(
             found_callbacks[key]
             for key in sorted(found_callbacks)
         )
 
+  
 
         return EntryPoint(
             component_type=component_type,
@@ -460,4 +575,5 @@ class AndroidEntryPointCollector:
             callbacks=ordered_callbacks,
             hierarchy_status=hierarchy_status,
             unresolved_superclass=unresolved_superclass,
+            component_constructor=component_constructor,
         )

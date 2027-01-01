@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 from app.analyzers.android_entrypoint_collector import (
     AndroidEntryPointCollector,
 )
-
+from app.services.origin_attributor import OriginAttributor
 from app.services.origin_attributor import OriginAttributor
 NS = "http://schemas.android.com/apk/res/android"
 
@@ -504,3 +504,66 @@ def test_library_component_origin_is_preserved(monkeypatch):
 
     assert entry.component_origin.label == "known_library"
     assert entry.callbacks[0].callback_origin.label == "known_library"
+    
+def test_component_constructor_is_collected():
+    descriptor = "Lcom/example/MainActivity;"
+
+    dx = FakeAnalysis({
+        descriptor: FakeClassAnalysis(
+            methods=[
+                method(descriptor, "<init>", "()V"),
+                method(
+                    descriptor,
+                    "onCreate",
+                    "(Landroid/os/Bundle;)V",
+                ),
+            ]
+        )
+    })
+
+    result = AndroidEntryPointCollector()._collect_component(
+        dx=dx,
+        component_type="activity",
+        declared_name="com.example.MainActivity",
+        implementation_name="com.example.MainActivity",
+        exported=True,
+        has_intent_filter=True,
+        permission=None,
+        origin_attributor=OriginAttributor("com.example"),
+    )
+
+    constructor = result.component_constructor
+
+    assert constructor is not None
+    assert constructor.implementation_class == descriptor
+    assert constructor.descriptor == "()V"
+    assert constructor.origin.label == "app"
+
+
+def test_component_without_no_arg_constructor():
+    descriptor = "Lcom/example/MainActivity;"
+
+    dx = FakeAnalysis({
+        descriptor: FakeClassAnalysis(
+            methods=[
+                method(
+                    descriptor,
+                    "onCreate",
+                    "(Landroid/os/Bundle;)V",
+                ),
+            ]
+        )
+    })
+
+    result = AndroidEntryPointCollector()._collect_component(
+        dx=dx,
+        component_type="activity",
+        declared_name="com.example.MainActivity",
+        implementation_name="com.example.MainActivity",
+        exported=True,
+        has_intent_filter=True,
+        permission=None,
+        origin_attributor=OriginAttributor("com.example"),
+    )
+
+    assert result.component_constructor is None
